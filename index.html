@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="How a 15-second logo film was designed, scored and drawn in code.">
+<link rel="icon" href="logo.svg">
+<link rel="preload" href="fonts/eb-garamond-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<title>Kaleido 万花筒</title>
+<style>
+@font-face { font-family: "EB Garamond"; src: url(fonts/eb-garamond-latin-wght-normal.woff2) format("woff2"); font-weight: 400 800; font-display: swap; }
+/* one large word, small light text, and white space between everything */
+:root { --red: #a3121f; --ink: #0c0e0f; --paper: #f6f8f6; --edge: clamp(20px, 4.2vw, 80px); --space: clamp(80px, 12.7vw, 260px); }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 300 clamp(16px, 8px + .58vw, 20px)/1.42 "Helvetica Neue", "Segoe UI", Roboto, Arial, sans-serif; letter-spacing: -.01em; }
+img, video { display: block; width: 100%; height: auto; }
+h1, h2, h3, p, dl, dd, ul, figure { margin: 0; padding: 0; }
+h2, h3, dt { font-size: 1em; font-weight: 400; line-height: 1.3; }
+ul { list-style: none; }
+a { color: inherit; text-underline-offset: .22em; text-decoration-thickness: 1px; }
+a:hover { color: var(--red); }
+:focus-visible { outline: 2px solid currentColor; outline-offset: 4px; }
+
+.title { height: 100svh; min-height: 420px; padding: var(--edge); display: grid; grid-template-rows: auto 1fr auto; font-size: .84em; }
+h1 { place-self: center; font: 400 15vw/1 "EB Garamond", serif; letter-spacing: 0; white-space: nowrap; }
+h1 svg { width: .406em; height: .406em; margin: 0 .033em; fill: var(--red); stroke: var(--red); stroke-width: 4; stroke-linejoin: round; }
+.title div { display: grid; grid-template-columns: 1fr auto 1fr; gap: 1.5em; }
+.title div :last-child { grid-column: 3; justify-self: end; }
+
+.film { position: relative; background: var(--ink); }
+.film video { aspect-ratio: 16 / 9; max-height: 100svh; }
+.film button { position: absolute; inset: 0; width: 100%; border: 0; padding: 0; color: #fff; cursor: pointer; font: inherit; background: linear-gradient(#0c0e0f80, #0c0e0f80), url(images/kaleidoscope.jpg) center / cover; display: grid; place-content: center; justify-items: center; }
+.film button[hidden] { display: none; }
+.film button:focus-visible { outline-offset: -10px; }
+.film button img { width: clamp(52px, 10vw, 200px); height: auto; margin-bottom: clamp(12px, 3vw, 56px); }
+.play { display: flex; align-items: center; gap: .7em; padding: .75em 1.5em .75em 1.35em; border-radius: 99px; background: #fff; color: #5d6163; font-size: clamp(16px, 1.35vw, 24px); transition: background-color .25s, color .25s, scale .25s; }
+.play b { font-weight: 500; color: var(--ink); transition: color .25s; }
+.play svg { width: .8em; fill: var(--red); transition: fill .25s; }
+.film button:hover .play { background: var(--red); color: #ffffffcc; scale: 1.05; }
+.film button:hover .play b { color: #fff; } .film button:hover .play svg { fill: #fff; }
+.film button:active .play { scale: .98; }
+.film button small { margin-top: 1em; font-size: .84em; }
+
+main > * + * { margin-top: var(--space); }
+main > p { width: min(26.5em, 100% - 2 * var(--edge)); margin-inline: auto; text-wrap: pretty; }
+main > p + p { margin-top: 1.42em; }
+.two-thirds, .pair { width: 66.6vw; margin-inline: auto; }
+/* the drawing fills the left half, and the text starts on the page's third column, level with its centre */
+.beside { padding: 0 var(--edge); display: grid; grid-template-columns: 1fr 1fr; gap: clamp(16px, 2.4vw, 48px); align-items: center; }
+.beside p { max-width: 24em; text-wrap: pretty; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; }
+
+.columns { padding: 0 var(--edge); display: grid; grid-template-columns: repeat(4, 1fr); gap: clamp(36px, 4vw, 80px) clamp(16px, 2.4vw, 48px); font-size: .9em; }
+.columns > h2 { grid-row: span 2; }
+.columns :is(h3, dt) { margin-bottom: .5em; }
+.columns p { text-wrap: pretty; }
+.columns figcaption { margin-top: .7em; }
+.columns .wide { grid-column: span 3; columns: 3; column-gap: clamp(16px, 2.4vw, 48px); }
+.columns .wide li { break-inside: avoid; padding-bottom: .9em; }
+.openings { align-items: start; }
+.framed img { outline: 1px solid #0c0e0f26; outline-offset: -1px; }
+.columns + .close { margin-top: clamp(48px, 6vw, 120px); }
+
+/* A row of pictures on a 15 degree slope. The scroller stays level, so an up or down swipe still moves the page.
+   As it scrolls sideways the row also moves up by tan 15 (.268), which keeps the pictures on one line. */
+.slope { container-type: inline-size; position: relative; height: var(--tall); overflow: clip; background: var(--ink); color: #fff; font-size: .84em;
+  --tall: max(520px, min(100svh, max(65vw, 620px))); --pic: clamp(290px, 30vw, 46svh); --wide: calc(var(--pic) * .77); --gap: max(4.7vw, 36px); --left: calc(4cqw + var(--pic) * .26);
+  --run: calc(var(--left) + (var(--wide) * 6 + var(--gap) * 5) * .966 + 24cqw); }
+.track { height: 100%; overflow: auto hidden; overscroll-behavior-x: contain; scrollbar-width: none; cursor: grab; user-select: none; -webkit-user-select: none; scroll-timeline: --slide inline; }
+.track::-webkit-scrollbar { display: none; }
+.track:active { cursor: grabbing; }
+.track:focus-visible { outline-offset: -10px; }
+.run { position: relative; width: var(--run); height: 100%; overflow: clip; }
+.row { position: absolute; left: var(--left); top: calc(var(--tall) * .56 - (50cqw - var(--left)) * .268 - var(--pic) * .54); display: flex; gap: var(--gap); transform-origin: 0 0; rotate: 15deg; }
+@keyframes climb { to { translate: 0 calc((100cqw - var(--run)) * .268); } }
+@supports (animation-timeline: scroll()) { .row { animation: climb linear both; animation-timeline: --slide; } }
+.track figure { position: relative; flex: none; width: var(--wide); view-timeline: --pic inline; }
+.track figure div { height: var(--pic); overflow: hidden; }
+.track img { height: 100%; object-fit: cover; }
+.track figure:first-child img { border: 1px solid #ffffff40; }
+.track figcaption { margin-top: .7em; }
+.track span { position: absolute; left: calc(100% + .5em); top: 0; writing-mode: vertical-rl; }
+.map { position: absolute; left: var(--edge); bottom: var(--edge); display: flex; gap: 8px; padding: 14px 7px; pointer-events: none; }
+.map i { width: 7px; height: 11px; border: 1px solid #ffffff80; border-radius: 1px; translate: 0 -3px; }
+.map i:nth-child(even) { translate: 0 3px; }
+.map b { position: absolute; inset: 0 auto 0 0; width: 46px; border: 1px solid #fff; border-radius: 2px; }
+.slope p { text-shadow: 0 0 10px #000; position: absolute; right: var(--edge); bottom: var(--edge); pointer-events: none; }
+.touch { display: none; }
+@media (pointer: coarse) { .touch { display: inline; } .mouse { display: none; } }
+.timeline { background: var(--ink); overflow-x: auto; }
+.timeline img { min-width: 900px; }
+
+footer { margin-top: var(--space); min-height: 70svh; padding: var(--edge); background: var(--red); color: #fff; display: grid; grid-template-rows: 1fr auto; justify-items: center; font-size: .84em; }
+footer img { width: clamp(64px, 7vw, 130px); align-self: center; }
+footer a:hover { color: #fff; text-decoration-thickness: 2px; }
+
+@media (max-width: 700px) {
+  h1 { font-size: 20vw; }
+  .two-thirds, .pair { width: calc(100% - 2 * var(--edge)); }
+  .beside { grid-template-columns: 1fr; gap: 24px; }
+  .columns { grid-template-columns: 1fr 1fr; }
+  .columns > h2 { grid-column: 1 / -1; grid-row: auto; }
+  .columns .wide { grid-column: 1 / -1; columns: 1; }
+  .lessons { grid-template-columns: 1fr; gap: 28px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  @supports ((animation-timeline: view()) and (animation-range: entry)) {
+    @keyframes rise { from { opacity: 0; translate: 0 40px; } }
+    main > p, .two-thirds, .pair, .beside > *, .columns > * { animation: rise auto ease-out backwards; animation-timeline: view(); animation-range: entry 0% entry 70%; }
+    /* pictures grow as they come in from the right, with the logo kept in the middle of what shows */
+    @keyframes grow { from { translate: 0 48%; } }
+    @keyframes centre { from { translate: 0 -24%; } }
+    .track figure + figure div div { animation: grow linear both; animation-timeline: --pic; animation-range: cover 0% cover 62%; }
+    .track figure + figure img { animation: centre linear both; animation-timeline: --pic; animation-range: cover 0% cover 62%; }
+  }
+}
+</style>
+</head>
+<body>
+<header class="title">
+<div><span>Tianen Cheng · Case study</span><span>2026</span></div>
+<h1 role="img" aria-label="Kaleido">Kal<svg viewBox="-50 -50 100 100" aria-hidden="true"><path d="M0 -15L-9.62 -30.52L0 -45L9.62 -30.52ZM10.61 -10.61L14.78 -28.38L31.82 -31.82L28.38 -14.78ZM15 0L30.52 -9.62L45 0L30.52 9.62ZM10.61 10.61L28.38 14.78L31.82 31.82L14.78 28.38ZM0 15L9.62 30.52L0 45L-9.62 30.52ZM-10.61 10.61L-14.78 28.38L-31.82 31.82L-28.38 14.78ZM-15 0L-30.52 9.62L-45 0L-30.52 -9.62ZM-10.61 -10.61L-28.38 -14.78L-31.82 -31.82L-14.78 -28.38Z"/></svg>ido</h1>
+<div><span>Logo film</span><a href="#film">Watch the film ↓</a><a href="https://github.com/ob-cheng/kaleidoscope-reel">GitHub</a></div>
+</header>
+<main>
+<div class="film" id="film">
+<video src="kaleido-reel.mp4" width="1920" height="1080" preload="auto" playsinline aria-label="The Kaleido film"></video>
+<button type="button"><img src="logo.svg" alt="" width="100" height="100"><span class="play"><svg viewBox="0 0 12 14" aria-hidden="true"><path d="M0 0v14l12-7z"/></svg><b>Play the film</b> 15 s</span><small>With sound. Contains fast flashing images.</small></button>
+</div>
+
+<dl class="columns">
+<div><dt>Length</dt><dd>14.9 seconds</dd></div>
+<div><dt>Picture</dt><dd>448 frames, 30 a second</dd></div>
+<div><dt>Sound</dt><dd>7 bars at 112.5 BPM</dd></div>
+<div><dt>Made with</dt><dd>Code, no video editor</dd></div>
+</dl>
+
+<p>Kaleido is an invented brand named after the kaleidoscope, where a small turn makes a new picture from the same pieces. In this film the logo holds the centre of the screen while the scene around it changes on the beat.</p>
+<p>I made it to learn how a film I admired works: <a href="https://x.com/manasvitiwarii/status/2134290337019654242">this post by @manasvitiwarii</a>. The fixed logo, the cuts that slow down and the struck-chord sound are ideas from that film. No footage or audio from it is used.</p>
+
+<div class="beside">
+<figure><img src="images/logo-drawing.svg" alt="The logo's construction: eight petals on three circles" width="900" height="900" loading="lazy" decoding="async"></figure>
+<p>The logo is eight cut-glass petals, set 45° apart and drawn on three circles. The shape is simple enough to read in a few frames, in white, black or red.</p>
+</div>
+
+<div class="pair"><img src="images/logo-red.jpg" alt="The logo in white on red" width="796" height="900" loading="lazy" decoding="async"><img src="images/logo-dark.jpg" alt="The logo next to the name Kaleido, in white on black" width="796" height="900" loading="lazy" decoding="async"></div>
+
+<p>My first opening put the logo inside a stack of rounded boxes, and it looked like decoration. I tried other ideas, four of them shown here, and chose the plainest. The logo takes the place of the letter e, so the name and the logo arrive together.</p>
+
+<div class="columns openings">
+<figure><img src="images/opening-1.jpg" alt="Large dark red petals on red" width="1100" height="619" loading="lazy" decoding="async"></figure>
+<figure><img src="images/opening-2.jpg" alt="Large red petals on white" width="1100" height="619" loading="lazy" decoding="async"></figure>
+<figure><img src="images/opening-3.jpg" alt="Rings of petals in several reds" width="1100" height="619" loading="lazy" decoding="async"></figure>
+<figure class="framed"><img src="images/opening-4.jpg" alt="The name Kaleido with the logo as the letter e" width="1100" height="619" loading="lazy" decoding="async"><figcaption>Chosen</figcaption></figure>
+</div>
+
+<p>Each scene gives the logo a different job. It is a stop on a boarding pass, a letter in an eye test and the pupil of an eye, always at the same size and in the same spot.</p>
+
+<section class="slope" aria-label="Six scenes from the film">
+<div class="track" tabindex="0" role="region" aria-label="Six scenes, scroll sideways">
+<div class="run"><div class="row">
+<figure><div><div><img src="images/slope/name.jpg" alt="The logo, the name Kaleido and the Chinese word for kaleidoscope, in white on black" width="1000" height="1298" loading="lazy" decoding="async" draggable="false"></div></div><figcaption>(01) Name</figcaption><span>0.3 s</span></figure>
+<figure><div><div><img src="images/slope/eye.jpg" alt="The logo in the pupil of an eye, printed in red dots" width="1000" height="1298" loading="lazy" decoding="async" draggable="false"></div></div><figcaption>(02) Eye</figcaption><span>4.1 s</span></figure>
+<figure><div><div><img src="images/slope/phone.jpg" alt="The logo as a profile picture in a phone app" width="1000" height="1298" loading="lazy" decoding="async" draggable="false"></div></div><figcaption>(03) Phone</figcaption><span>5.5 s</span></figure>
+<figure><div><div><img src="images/slope/drawing.jpg" alt="A technical drawing of the logo, with one light, eight mirrors and a 45 degree angle" width="1000" height="1298" loading="lazy" decoding="async" draggable="false"></div></div><figcaption>(04) Drawing</figcaption><span>5.7 s</span></figure>
+<figure><div><div><img src="images/slope/clock.jpg" alt="The logo at the centre of a clock" width="1000" height="1298" loading="lazy" decoding="async" draggable="false"></div></div><figcaption>(05) Clock</figcaption><span>6.9 s</span></figure>
+<figure><div><div><img src="images/slope/icons.jpg" alt="The logo in a grid of app icons" width="1000" height="1298" loading="lazy" decoding="async" draggable="false"></div></div><figcaption>(06) Icons</figcaption><span>7.3 s</span></figure>
+</div></div>
+</div>
+<div class="map" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><b></b></div>
+<p aria-hidden="true"><span class="mouse">(Drag)</span><span class="touch">(Swipe)</span></p>
+</section>
+
+<figure class="two-thirds"><img src="images/contact-sheet.jpg" alt="36 frames from the film in order. The logo stays in the same spot until the name appears in the last one." width="2400" height="1598" loading="lazy" decoding="async"></figure>
+
+<figure><img src="images/eye.jpg" alt="An eye printed in red dots, with the logo in its pupil" width="1920" height="1080" loading="lazy" decoding="async"></figure>
+
+<p>The film cuts for eight and a half seconds, then spends just over three on two 3D scenes: the view through a kaleidoscope, and the meadow where it lies.</p>
+
+<figure class="two-thirds"><img src="images/meadow.jpg" alt="A red and gold kaleidoscope lying in a green meadow" width="1920" height="1080" loading="lazy" decoding="async"></figure>
+
+<p>Each scene in the timeline below is as wide as it is long, over the film's own sound. The cuts slow down to one a beat, speed up again, and stop for half a beat before the kaleidoscope opens in bar 5.</p>
+
+<figure class="timeline" tabindex="0" role="region" aria-label="Timeline of the film"><img src="images/rhythm.jpg" alt="Seven bars, every scene to scale, and the sound wave" width="2400" height="760" loading="lazy" decoding="async"></figure>
+
+<section class="columns lessons">
+<h2>What I learned</h2>
+<div><h3>The ear is stricter than the eye</h3><p>I first rounded every note to the nearest video frame, and the rhythm stumbled. Now each note plays at its exact time and only the picture is rounded.</p></div>
+<div><h3>Pick a tempo that fits the frame rate</h3><p>At 112.5 BPM and 30 frames a second, a beat is exactly 16 frames. Half, quarter and eighth beats land on whole frames too.</p></div>
+<div><h3>Keep one list for picture and sound</h3><p>Every cut needs its own note. A single list of cuts drives both, so changing a scene moves its sound with it.</p></div>
+<div><h3>Fast notes need gaps</h3><p>Played quickly, the notes blurred into a drone. Ending each one 15 milliseconds before the next made them separate again.</p></div>
+<div><h3>Don't record 3D live</h3><p>The 3D scenes ran in real time, so a recording could drop frames. I drew each frame at a set time and saved it instead.</p></div>
+<div><h3>Break the rule once, at the end</h3><p>I tried an ending where the logo never moved. It was better to let it slide aside for the name, so I went back.</p></div>
+</section>
+
+<section class="columns">
+<h2>Tools</h2>
+<ul class="wide">
+<li>Canvas 2D draws every frame.</li>
+<li>three.js rendered the kaleidoscope and the meadow.</li>
+<li>Web Audio makes all the sound, with no samples.</li>
+<li>Node runs Chrome in the background and saves the frames.</li>
+<li>Swift and AVFoundation turn them into a video.</li>
+<li>Frameworks can do much of this for you. <a href="https://www.remotion.dev">Remotion</a> and <a href="https://github.com/heygen-com/hyperframes">HyperFrames</a> are two to look at.</li>
+</ul>
+</section>
+
+<section class="columns close">
+<h2>Credits</h2>
+<ul class="wide">
+<li><a href="https://github.com/mrdoob/three.js">three.js</a>, 3D rendering</li>
+<li><a href="https://github.com/simondevyoutube/Quick_Grass">Quick_Grass</a> by simondevyoutube, the grass blade model</li>
+<li><a href="https://github.com/yusen-dev/living-ascii">living-ascii</a> by yusen-dev, the drawn stroke look in the meadow</li>
+<li><a href="https://github.com/darkroomengineering/lenis">Lenis</a>, the smooth scrolling on this page</li>
+<li><a href="https://github.com/octaviopardo/EBGaramond12">EB Garamond</a>, the typeface of the logo and film</li>
+<li><a href="https://www.pexels.com/video/3545769/">Pexels video 3545769</a>, the eye</li>
+</ul>
+</section>
+</main>
+<footer><img src="logo.svg" alt="" width="100" height="100"><a href="https://github.com/ob-cheng/kaleidoscope-reel">See the code on GitHub</a></footer>
+<script src="lib/lenis.min.js"></script>
+<script>
+const film = document.querySelector('video'), button = document.querySelector('.film button'), label = button.querySelector('b'), track = document.querySelector('.track'), row = track.querySelector('.row'), view = document.querySelector('.map b');
+const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// a mouse wheel or trackpad glides. Touch screens keep their own scrolling, and sideways swipes are left to the pictures
+if (!still) new Lenis({ autoRaf: true, anchors: true, virtualScroll: ({ deltaX, deltaY }) => Math.abs(deltaY) > Math.abs(deltaX) });
+
+// browsers only allow sound after a click
+button.onclick = () => {
+  label.textContent = 'Loading';
+  film.play().then(() => { button.hidden = true; film.controls = true; film.focus({ preventScroll: true }); label.textContent = 'Play again'; }, () => { label.textContent = 'Play the film'; });
+};
+film.onended = () => { if (document.fullscreenElement) document.exitFullscreen(); film.controls = false; button.hidden = false; };
+
+// touch and trackpads scroll the pictures already. A mouse drags them, and they glide on after it lets go
+let speed = 0, last = 0, glide = 0;
+track.onpointerdown = () => { cancelAnimationFrame(glide); speed = 0; };
+track.onpointermove = (e) => {
+  if (e.pointerType !== 'mouse' || e.buttons !== 1) return;
+  track.setPointerCapture(e.pointerId); track.scrollLeft -= e.movementX;
+  speed = speed * .7 - e.movementX / Math.max(1, e.timeStamp - last) * .3; last = e.timeStamp;
+};
+track.onpointerup = (e) => {
+  if (still || e.timeStamp - last > 80) return;
+  let x = track.scrollLeft, then = performance.now();
+  const step = (now) => { const ms = now - then; then = now; x += speed * ms; speed *= .996 ** ms; track.scrollLeft = x; if (Math.abs(speed) > .02) glide = requestAnimationFrame(step); };
+  glide = requestAnimationFrame(step);
+};
+track.onscroll = () => {
+  view.style.translate = track.scrollLeft / (track.scrollWidth - track.clientWidth) * (view.parentNode.clientWidth - view.offsetWidth) + 'px';
+  if (!CSS.supports('animation-timeline: scroll()')) row.style.translate = `0 ${track.scrollLeft * -.268}px`; // older browsers
+};
+</script>
+</body>
+</html>

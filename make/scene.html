@@ -1,0 +1,356 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Kaleido reel, drawn frame by frame (render.mjs turns this into the video)</title>
+<style>@font-face { font-family: "EB Garamond"; src: url(../fonts/eb-garamond-latin-wght-normal.woff2) format("woff2"); font-weight: 400 800; } body { margin: 0; background: #000; } canvas { display: block; }</style>
+<canvas width="1920" height="1080"></canvas>
+<script type="module">
+// One rule: the mark sits in the exact middle and never moves until the last second. A scene only draws what is around it
+// and says how the mark is coloured. The cuts are in cuts.mjs and drive the notes too, so picture and sound cannot drift apart.
+import { FPS, EDIT } from './cuts.mjs';
+const END = EDIT.end, W = 1920, H = 1080, CX = 960, CY = 540;
+const RED = '#a3121f', HI = '#ea4a4a', LO = '#1a0306', INK = '#0c0e0f', PAPER = '#f6f8f6', GREY = '#8d8d92';
+const SERIF = '"EB Garamond", "Songti SC", serif', SANS = 'system-ui, "SF Pro Display", "Segoe UI", sans-serif', MONO = 'Menlo, Consolas, monospace';
+const g = document.querySelector('canvas').getContext('2d', { willReadFrequently: true });
+const load = async (src) => { const i = new Image(); i.src = src; await i.decode(); return i; };
+const [eye, pattern, meadow] = await Promise.all([load('eye.jpg'), load('pattern.jpg'), load('meadow.jpg')]);
+// the 3D footage, frame by frame. As a blob, because a plain file server cannot seek
+const clip = document.createElement('video'), shots = []; clip.muted = true; clip.src = URL.createObjectURL(await (await fetch('footage.mp4')).blob());
+await new Promise((ok, no) => { clip.onloadeddata = ok; clip.onerror = () => no(new Error('footage.mp4 did not load')); });
+for (let i = 0; i < Math.round(clip.duration * FPS); i++) { await new Promise((ok) => { clip.onseeked = ok; clip.currentTime = (i + 0.5) / FPS; }); shots.push(await createImageBitmap(clip)); }
+await Promise.all([400, 500, 600].map((w) => document.fonts.load(`${w} 90px "EB Garamond"`)));
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)), smooth = (a, b, x) => { x = clamp((x - a) / (b - a)); return x * x * (3 - 2 * x); };
+const random = (seed) => () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+const hash = (a, b = 0) => { const v = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return v - Math.floor(v); };
+
+// ---- the mark: eight cut-glass petals around a star of light, on a -50..50 square
+const polar = (r, a) => [r * Math.cos(a * Math.PI / 180), r * Math.sin(a * Math.PI / 180)];
+function petals(n, r0, r1, r2, spread) {
+  const p = new Path2D();
+  for (let i = 0; i < n; i++) { const a = i * 360 / n - 90; [[r0, 0], [r1, -spread], [r2, 0], [r1, spread]].forEach(([r, d], k) => p[k ? 'lineTo' : 'moveTo'](...polar(r, a + d))); p.closePath(); }
+  return p;
+}
+const MARK = petals(8, 15, 32, 45, 17.5);
+function shape(path, x, y, size, { fill, line, glow }) {
+  g.save(); g.translate(x, y); g.scale(size / 100, size / 100); g.lineJoin = 'round';
+  if (glow) { g.shadowColor = glow; g.shadowBlur = 26; }
+  if (fill) { g.fillStyle = g.strokeStyle = fill; g.lineWidth = 4; g.stroke(path); g.fill(path); }
+  g.shadowBlur = 0; if (line) { g.strokeStyle = line; g.lineWidth = glow ? 1.4 : 2.6; g.stroke(path); }
+  g.restore();
+}
+
+// ---- small drawing helpers
+const fill = (c) => { g.fillStyle = c; g.fillRect(0, 0, W, H); };
+function text(s, x, y, size, colour, { font = SANS, weight = 500, align = 'left', track = 0 } = {}) {
+  g.font = `${weight} ${size}px ${font}`; g.textAlign = align; g.textBaseline = 'alphabetic'; g.letterSpacing = track + 'px'; g.fillStyle = colour; g.fillText(s, x, y); g.letterSpacing = '0px';
+}
+const width = (s, size, font = SANS, weight = 500) => { g.font = `${weight} ${size}px ${font}`; g.letterSpacing = '0px'; return g.measureText(s).width; };
+function box(x, y, w, h, r, colour, edge, lw = 2) { g.beginPath(); g.roundRect(x, y, w, h, r); if (colour) { g.fillStyle = colour; g.fill(); } if (edge) { g.strokeStyle = edge; g.lineWidth = lw; g.stroke(); } }
+const pill = (s, x, y, w, h, colour, ink, edge) => { box(x, y, w, h, h / 2, colour, edge); text(s, x + w / 2, y + h / 2 + 10, 28, ink, { weight: 600, align: 'center' }); };
+function vignette(a) { const v = g.createRadialGradient(CX, CY, 300, CX, CY, 1150); v.addColorStop(0, '#0000'); v.addColorStop(1, `rgba(0,0,0,${a})`); g.fillStyle = v; g.fillRect(0, 0, W, H); }
+const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+// a picture in our three reds: dark, lacquer, light
+function duotone(img, gamma, hole) {
+  const c = new OffscreenCanvas(W, H), x = c.getContext('2d'); x.drawImage(img, 0, 0, W, H);
+  if (hole) { const v = x.createRadialGradient(CX, CY, 40, CX, CY, 420); v.addColorStop(0, '#000d'); v.addColorStop(1, '#0000'); x.fillStyle = v; x.fillRect(0, 0, W, H); }
+  const d = x.getImageData(0, 0, W, H), stops = [rgb('#0d0203'), rgb(RED), rgb('#ff8a7a')];
+  for (let i = 0; i < d.data.length; i += 4) {
+    const l = Math.pow((d.data[i] * 0.3 + d.data[i + 1] * 0.59 + d.data[i + 2] * 0.11) / 255, gamma) * 2, k = l < 1 ? 0 : 1, f = Math.min(1, l - k);
+    for (let j = 0; j < 3; j++) d.data[i + j] = stops[k][j] + (stops[k + 1][j] - stops[k][j]) * f;
+  }
+  x.putImageData(d, 0, 0); return c;
+}
+const redPattern = duotone(pattern, 1.7, true), redMeadow = duotone(meadow, 1.9, false);
+
+// ---- scenes. n = frames since the cut. Each returns the mark's colouring
+const WHITE = { fill: '#fff' }, DARK = { fill: '#111' };
+const ON = { red: [RED, '#fff'], ink: [INK, '#fff'], paper: [PAPER, '#111'] };
+function word(n, { s, on }) { const [bg, ink] = ON[on]; fill(bg); text(s, 1058, 571, 104, ink, { font: SERIF }); return { fill: ink }; }
+
+// the mark is as tall as a small letter here, so it stands in for the e
+function masthead() {
+  fill(PAPER); text('Kal', 882, 606, 330, '#111', { font: SERIF, align: 'right' }); text('ido', 1038, 606, 330, '#111', { font: SERIF }); return { fill: RED };
+}
+function sky(n) {
+  const s = g.createLinearGradient(0, 0, 0, H), d = n * 0.004;
+  [[0, '#0a0102'], [0.12, '#2c050a'], [0.42 - d, RED], [0.64 - d, HI], [0.8 - d, '#fbd9d2'], [1, '#fffaf8']].forEach(([p, c]) => s.addColorStop(p, c));
+  g.fillStyle = s; g.fillRect(0, 0, W, H); return WHITE;
+}
+function ask() {
+  fill(PAPER); g.save(); g.shadowColor = '#0001'; g.shadowBlur = 30; box(832, 437, 960, 206, 103, '#fff'); g.restore(); box(832, 437, 960, 206, 103, null, '#dfe1df');
+  text('Ask Kaleido anything', 1072, 558, 52, '#8b8f8c', { weight: 400 });
+  g.beginPath(); g.arc(1680, CY, 78, 0, 7); g.fillStyle = RED; g.fill();
+  g.beginPath(); g.moveTo(1680, 572); g.lineTo(1680, 510); g.moveTo(1654, 536); g.lineTo(1680, 510); g.lineTo(1706, 536); g.strokeStyle = '#fff'; g.lineWidth = 7; g.lineCap = g.lineJoin = 'round'; g.stroke();
+  return { line: RED, size: 146 };
+}
+function tabs() {
+  fill(PAPER); const chip = (s, x, on) => { box(x, 478, 186, 124, 26, on ? RED : '#e2e5e3'); text(s, x + 93, 551, 33, on ? '#fff' : '#222', { weight: 600, align: 'center' }); };
+  chip('Chats', 430); chip('Insights', 630, true); text('Kaleido', 1048, 568, 88, '#111', { font: SERIF, weight: 600 }); chip('Saved', 1356);
+  return { fill: RED };
+}
+function name() { fill(INK); text('Kaleido', 1058, 571, 104, '#fff', { font: SERIF }); text('万花筒', 1058 + width('Kaleido', 104, SERIF) + 30, 566, 78, '#fff', { font: SERIF, weight: 400 }); return WHITE; }
+function keys() {
+  sky(0); box(202, 434, 868, 212, 44, '#17110f', '#4a3a38', 3);
+  ['⌘', 'K', '+', '/'].forEach((s, i) => { box(245 + i * 160, 472, 136, 136, 24, '#2a2220'); text(s, 313 + i * 160, 558, 54, '#fff', { align: 'center' }); });
+  box(877, 457, 166, 166, 38, RED); return { line: '#fff', size: 142 };
+}
+// light falling through a curtain of dots
+function curtain(n, { bg, dot }) {
+  fill(bg); g.fillStyle = dot;
+  for (let j = 0; j < 90; j++) {
+    const row = hash(j, 3) > 0.72 ? hash(j, 4) : 0.07, from = hash(j, 5);
+    for (let i = 0; i < 240; i++) {
+      const x = i / 240, col = smooth(0.505, 0.52, x) * (1 - smooth(0.6, 0.84, x)) * (0.35 + 0.65 * hash(Math.floor(i / 9), 7)) * (0.6 + 0.4 * hash(i, 8));
+      const a = clamp(col * (0.55 + 0.45 * hash(j, 9)) + row * 0.75 * clamp(1 - Math.abs(x - from) * 1.5) * (0.5 + 0.5 * hash(Math.floor(i / 5), j)));
+      if (a > 0.05) { g.globalAlpha = a; g.fillRect(i * 8 + 1, j * 12 + 1, 5, 8); }
+    }
+  }
+  g.globalAlpha = 1; return WHITE;
+}
+function billboard(n) {
+  fill(RED); const o = { weight: 900, track: -6 }, slip = 60 * (1 - Math.exp(-n / 4));
+  text('KALEIDO.KALEIDO.KALEIDO', -330 - slip, 166, 330, LO, o); text('KALEIDO.KALEIDO.KALEIDO', -900 + slip, 1158, 330, LO, o); return WHITE;
+}
+function tube() {
+  fill('#040404'); g.lineWidth = 3.2;
+  for (let i = -22; i <= 22; i++) { const y = CY + i * 27, b = i * 5.2; g.strokeStyle = `rgba(255,244,240,${0.42 - Math.abs(i) * 0.011})`; g.beginPath(); g.moveTo(0, y - b); g.quadraticCurveTo(CX, y + b, W, y - b); g.stroke(); }
+  vignette(0.75); return WHITE;
+}
+function picture() { g.drawImage(redPattern, 0, 0); return WHITE; }
+function list() {
+  fill(RED); [['Repeat', 0.28], ['Ask', 0.58], ['Explore', 1], ['Compare', 1], null, ['Discover', 1], ['Decide', 1], ['Share', 0.58], ['Learn', 0.28]].forEach((r, i) => { if (r) { g.globalAlpha = r[1]; text(r[0], 900, 540 + (i - 4) * 118 + 25, 84, '#fff', { font: SERIF }); } });
+  g.globalAlpha = 1; return WHITE;
+}
+const GEMS = [petals(6, 5, 31, 46, 13), petals(12, 20, 33, 45, 11), petals(5, 10, 26, 46, 30), petals(3, 6, 30, 48, 50), petals(4, 8, 28, 47, 38), petals(10, 24, 36, 45, 14), petals(7, 4, 34, 44, 22), petals(16, 26, 36, 45, 8), petals(9, 14, 24, 46, 15)];
+function ring(n) {
+  fill(INK); GEMS.forEach((p, i) => { const a = (i / 9) * 2 * Math.PI - Math.PI / 2 + n * 0.045; shape(p, CX + 560 * Math.cos(a), CY + 362 * Math.sin(a), 168, { fill: HI }); });
+  return { line: '#fff', size: 134 };
+}
+function boot(n) {
+  fill('#0b0304'); g.strokeStyle = '#ff6a5a0d'; g.lineWidth = 2;
+  for (let i = -60; i <= 60; i++) { const y = CY + i * 10; g.beginPath(); g.moveTo(0, y - i * 2); g.quadraticCurveTo(CX, y + i * 2, W, y - i * 2); g.stroke(); }
+  const lines = ['KALEIDOSCOPE BIOS 1.0', 'MIRRORS: 8 at 45 degrees', 'Checking glass... [OK]', 'Looking for light']; let left = 52 + n * 6;
+  g.save(); g.translate(150, 60); g.transform(1, -0.075, -0.06, 1, 0, 0);
+  lines.forEach((s, i) => { text(s.slice(0, Math.max(0, left)), 0, i * 92, 56, '#e2574d', { font: MONO, weight: 400 }); left -= s.length; }); g.restore();
+  g.save(); g.translate(545 + n * 6, 80 + n * 7); g.scale(3.2, 3.2); g.fillStyle = '#ffb3a8'; g.fill(new Path2D('M0 0V24L6 18L10 27L14 25L10 16H18Z')); g.restore();
+  vignette(0.9); return WHITE;
+}
+function feed() {
+  fill('#191818'); box(850, 434, 1000, 212, 34, '#262424');
+  [['Morning brief', 'Three things worth a look'], ['Open questions', 'Two answers came in'], ['A new angle', 'The same numbers, seen differently'], ['Weekly view', 'Ready to read'], ['Shared with you', 'One picture, five people']].forEach(([a, b], i) => {
+    const y = CY + (i - 2) * 218; if (i !== 2) shape(GEMS[[0, 4, 0, 1, 2][i]], CX, y, 124, { fill: HI });
+    text(a, 1078, y - 8, 43, '#fff', { weight: 600 }); text(b, 1078, y + 52, 36, '#98959a', { weight: 400 });
+  });
+  return WHITE;
+}
+// a generic phone; inside() draws in a screen whose left edge is x
+function phone(x, y, w, dark, inside) {
+  box(x - 10, y - 10, w + 20, 1400, 142, '#8b8786'); box(x - 6, y - 6, w + 12, 1400, 138, '#080808');
+  g.save(); g.beginPath(); g.roundRect(x + 16, y + 16, w - 32, 1400, 118); g.clip(); g.fillStyle = dark ? '#0b0b0c' : '#fff'; g.fillRect(x, y, w, 1400);
+  const ink = dark ? '#fff' : '#111'; inside(ink); text('9:41', x + 150, y + 82, 34, ink, { weight: 600 }); box(x + w / 2 - 92, y + 40, 184, 54, 27, '#000');
+  box(x + w - 172, y + 56, 48, 24, 7, null, ink, 3); box(x + w - 167, y + 61, 32, 14, 3, ink); [0, 1, 2, 3].forEach((i) => box(x + w - 236 + i * 12, y + 74 - i * 6, 8, 8 + i * 6, 2, ink)); g.restore();
+}
+const lines = (rows, x, y, size, colour, step = 1.5, o = { weight: 400 }) => rows.forEach((s, i) => text(s, x, y + i * size * step, size, colour, o));
+function phoneLight() {
+  fill('#e6e2de');
+  phone(826, 160, 1000, false, () => {
+    text('Kaleido', 890, 352, 60, RED, { font: SERIF, weight: 600 }); pill('Share', 1502, 306, 124, 62, '#fff', RED, RED); pill('Open', 1640, 306, 124, 62, RED, '#fff');
+    g.drawImage(meadow, 0, 200, 1920, 330, 842, 392, 968, 166); text('Seen in a new light', 1420, 482, 56, '#14301d', { font: SERIF, align: 'center' });
+    g.save(); g.shadowColor = '#0004'; g.shadowBlur = 18; box(878, 458, 164, 164, 12, '#fff'); g.restore();
+    text('Kaleido', 880, 692, 46, '#111', { font: SERIF, weight: 600 }); lines(['Turn it a little.', 'Eight mirrors. One light.'], 880, 738, 27, '#66625f'); pill('Follow', 880, 806, 130, 62, '#fff', '#333', '#777');
+    g.fillStyle = '#e8e4e1'; g.fillRect(842, 908, 968, 3); text('About', 880, 972, 36, '#111', { weight: 600 });
+    lines(['Kaleido turns the questions people ask every day into pictures they', 'can read at a glance. Turn it a little and the same pieces show you', 'something new.'], 880, 1020, 27, '#3b3836');
+  });
+  return { ...DARK, size: 128 };
+}
+function phoneDark() {
+  fill('#b01522');
+  phone(826, 206, 1000, true, () => {
+    text('kaleido', 890, 398, 62, '#fff', { font: SERIF, weight: 600 }); pill('Ask', 1510, 350, 112, 62, '#2a2828', '#fff'); pill('Open', 1638, 350, 124, 62, '#5c5655', '#fff');
+    g.beginPath(); g.arc(CX, CY, 92, 0, 7); g.fillStyle = '#fff'; g.fill();
+    text('Turn it a little', 1086, 524, 62, '#e9e5e2', { font: SERIF }); text('Questions for today', 1086, 596, 36, '#fff', { weight: 600 }); pill('Join', 1660, 552, 100, 58, '#fff', '#111');
+    [['What changed since last week?', ['Two numbers moved and one of them matters. Here is the', 'short version, and the picture behind it.']], ['What are we not asking?', ['The same data, from a different side.']]].forEach(([a, b], i) => {
+      const y = 672 + i * 270; box(858, y, 936, 246, 26, '#171616'); shape(GEMS[i ? 4 : 0], 902, y + 44, 40, { fill: HI }); text('Kaleido  ·  today', 934, y + 54, 25, '#8d898a', { weight: 400 });
+      text(a, 884, y + 112, 38, '#fff', { weight: 600 }); lines(b, 884, y + 158, 28, '#a5a1a1', 1.4);
+    });
+  });
+  return { ...DARK, size: 140 };
+}
+function phonePicture() {
+  fill('#060303');
+  phone(800, 46, 890, true, () => {
+    g.drawImage(redMeadow, 0, 330, 1920, 750, 816, 212, 858, 335); text('←', 866, 340, 52, '#fff'); text('···', 1572, 334, 46, '#fff', { weight: 700 });
+    g.beginPath(); g.arc(CX, CY, 104, 0, 7); g.fillStyle = '#0b0b0c'; g.fill(); g.beginPath(); g.arc(CX, CY, 95, 0, 7); g.fillStyle = '#fff'; g.fill();
+    pill('Follow', 1424, 566, 198, 82, '#fff', '#111'); text('Kaleido', 862, 742, 70, '#fff', { font: SERIF, weight: 600 }); text('万花筒', 862, 796, 32, '#8d898a', { weight: 400 });
+    text('The same app, seen in a new light.', 862, 884, 38, '#fff', { weight: 400 }); text('8 mirrors      1 light', 862, 964, 32, '#8d898a'); text('80 pieces of glass', 862, 1046, 34, '#fff', { weight: 600 });
+  });
+  return { ...DARK, size: 142 };
+}
+// the filmed eye from the intro, one-colour dots, the mark where the pupil is
+const small = new OffscreenCanvas(384, 216).getContext('2d', { willReadFrequently: true }), BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+function look(n) {
+  fill(RED); const s = 1.62 + n * 0.006; small.setTransform(s / 5, 0, 0, s / 5, (CX - 1012 * s) / 5, (CY - 716 * s) / 5); small.drawImage(eye, 0, 0); g.fillStyle = '#ffe9e2';
+  const d = small.getImageData(0, 0, 384, 216).data;
+  for (let y = 0; y < 216; y++) for (let x = 0; x < 384; x++) { const i = (y * 384 + x) * 4, l = (d[i] * 0.3 + d[i + 1] * 0.45 + d[i + 2] * 0.25) / 255, r = Math.hypot(x - 192, y - 108); if ((l - 0.05) * 2.7 * smooth(30, 46, r) > (BAYER[(y % 4) * 4 + x % 4] + 0.5) / 16) g.fillRect(x * 5, y * 5, 5, 5); }
+  return WHITE;
+}
+function about() {
+  fill('#111011'); g.fillStyle = '#1c1a1b'; for (let y = 12; y < H; y += 24) for (let x = 12; x < W; x += 24) { g.beginPath(); g.arc(x, y, 5.5, 0, 7); g.fill(); }
+  text('Kaleido', 1080, 576, 122, '#fff', { font: SERIF }); lines(['The same app,', 'seen in a new light.'], 900, 752, 62, '#cfcaca', 1.7);
+  return { fill: '#1d1b1c', line: '#ffffffcc', glow: '#ffffffb0' };
+}
+// type cut into tiles, then the tiles break up
+const SAYING = 'thesameappseeninanewlight.turnitalittleandlookagain';
+function letters(n) {
+  fill(RED); const R = random(77); let k = 5; g.lineWidth = 4;
+  for (let r = 0; r < 6; r++) {
+    const y = -34 + r * 197; let x = -40 - R() * 120;
+    while (x < W) {
+      const wide = R() < 0.24, w = wide ? 330 + R() * 420 : 92 + R() * 44, under = r > 1 && r < 4 && x < CX + 75 && x + w > CX - 75, grey = !under && hash(k, r) < (n < 2 ? 0 : n < 4 ? 0.62 : 0.5), odd = n > 3 && hash(k, 5) > 0.9, mid = x + (w - 8) / 2;
+      g.fillStyle = grey ? '#8b8788' : RED; g.fillRect(x, y + 6, w - 8, 185); g.strokeStyle = '#0a0a0a'; g.strokeRect(x, y + 6, w - 8, 185);
+      if (under && Math.abs(mid - CX) < 130) { /* leave the mark clear */ } else if (odd) shape(GEMS[k % 9], mid, y + 98, 92, { fill: '#0a0a0a' }); else text(SAYING[k % SAYING.length], mid, y + 146, 148, '#0a0a0a', { weight: 400, align: 'center' });
+      x += w + (R() < 0.12 ? 46 : 0); k++;
+    }
+  }
+  return WHITE;
+}
+const line = (pts, colour, lw, dash = []) => { g.beginPath(); pts.forEach(([x, y], i) => g[i ? 'lineTo' : 'moveTo'](x, y)); g.strokeStyle = colour; g.lineWidth = lw; g.setLineDash(dash); g.stroke(); g.setLineDash([]); };
+const circle = (x, y, r, colour, edge, lw = 2) => { g.beginPath(); g.arc(x, y, r, 0, 7); if (colour) { g.fillStyle = colour; g.fill(); } if (edge) { g.strokeStyle = edge; g.lineWidth = lw; g.stroke(); } };
+function blueprint(n) {
+  fill('#6d0b14'); for (let x = 0; x <= W; x += 60) line([[x, 0], [x, H]], '#ffffff0f', 2); for (let y = 0; y <= H; y += 60) line([[0, y], [W, y]], '#ffffff0f', 2);
+  for (let i = 0; i < 8; i++) { const a = i * 45; line([[CX, CY], [CX + polar(1200, a)[0], CY + polar(1200, a)[1]]], '#ffffff66', 2); for (const d of [-17.5, 17.5]) line([[CX, CY], [CX + polar(1200, a + d)[0], CY + polar(1200, a + d)[1]]], '#ffffff26', 2, [10, 12]); }
+  [104, 208, 332, 470].forEach((r, i) => circle(CX, CY, r + n * 2, null, i % 2 ? '#ffffff40' : '#ffffff99', 2));
+  g.beginPath(); g.arc(CX, CY, 270, -Math.PI / 2, -Math.PI / 4); g.strokeStyle = '#fff'; g.lineWidth = 5; g.stroke();
+  text('45°', CX + 122, CY - 288, 40, '#fff', { font: MONO, weight: 400 }); text('8 mirrors', CX + 352, CY - 26, 34, '#ffffffcc', { font: MONO, weight: 400 }); text('1 light', CX - 520, CY + 52, 34, '#ffffffcc', { font: MONO, weight: 400 });
+  return { line: '#fff', size: 150 };
+}
+function ticket() {
+  fill('#e9e4de'); g.save(); g.shadowColor = '#0002'; g.shadowBlur = 50; g.shadowOffsetY = 16; box(250, 292, 1420, 500, 40, '#fff'); g.restore();
+  g.save(); g.beginPath(); g.roundRect(250, 292, 1420, 500, 40); g.clip(); g.fillStyle = RED; g.fillRect(250, 292, 1420, 96); g.restore();
+  text('Boarding pass', 316, 354, 38, '#fff', { weight: 600 }); text('One way', 1604, 354, 38, '#fff', { weight: 600, align: 'right' });
+  text('Question', 312, 586, 136, '#111', { font: SERIF }); text('Answer', 1604, 586, 136, '#111', { font: SERIF, align: 'right' }); text('From', 316, 462, 30, GREY); text('To', 1604, 462, 30, GREY, { align: 'right' });
+  line([[812, CY], [868, CY]], '#b9b4af', 5, [4, 16]); line([[1060, CY], [1190, CY]], '#b9b4af', 5, [4, 16]);
+  line([[250, 654], [1670, 654]], '#d5d0cb', 3, [12, 12]); circle(250, 654, 24, '#e9e4de'); circle(1670, 654, 24, '#e9e4de');
+  [['Passenger', 'You'], ['Seat', 'By the window'], ['View', 'New'], ['Boarding', 'Now']].forEach(([a, b], i) => { const x = [316, 640, 1108, 1400][i]; text(a, x, 706, 27, GREY); text(b, x, 752, 40, '#111', { weight: 600 }); });
+  return { fill: RED };
+}
+// a station board: every flap runs through letters and stops in turn
+const ROWS = ['ASK A QUESTION', 'TURN IT AROUND', '  MEET *KALEIDO', 'SEE THE ANSWER', 'SHARE THE VIEW'];
+function board(n) {
+  fill('#0b0a0a'); ROWS.forEach((row, r) => { for (let c = 0; c < 15; c++) {
+    const x = CX + (c - 7) * 124, y = CY + (r - 2) * 196, mid = r === 2 && c === 7, done = n > 1 + c * 0.35 + hash(c, r) * 2.5, l = done ? row[c] ?? ' ' : 'ABCDEFGHIKLMNOPRSTUVWY'[Math.floor(hash(c + n * 13, r) * 22)];
+    box(x - 56, y - 84, 112, 168, 12, mid ? RED : '#1d1b1b'); if (!mid && l !== ' ') text(l, x, y + 42, 118, r === 2 ? '#fff' : '#b9b3b1', { weight: 600, align: 'center' });
+    if (!mid) { g.fillStyle = '#0b0a0a99'; g.fillRect(x - 56, y - 1, 112, 2); }
+  } });
+  return { ...WHITE, size: 104 };
+}
+function sticker() {
+  fill('#dcd6cf'); g.save(); g.shadowColor = '#0003'; g.shadowBlur = 40; g.shadowOffsetY = 14; box(400, 130, 1120, 820, 60, RED); g.restore();
+  text('HELLO', CX, 268, 142, '#fff', { weight: 800, align: 'center', track: 14 }); text('my name is', CX, 342, 56, '#fff', { weight: 600, align: 'center' });
+  g.fillStyle = '#fff'; g.fillRect(400, 384, 1120, 470); text('Kaleido', CX, 778, 190, '#111', { font: '"Marker Felt", "Comic Sans MS", cursive', weight: 400, align: 'center' });
+  return { fill: RED };
+}
+const row = (s, y, size, gap) => { const k = [...s], w = size * gap; k.forEach((l, i) => l !== '*' && text(l, CX + (i - (k.length - 1) / 2) * w, y + size * 0.36, size, '#111', { font: SERIF, weight: 600, align: 'center' })); };
+function eyeTest() {
+  fill(PAPER); row('K', 120, 250, 1); row('AL', 335, 180, 1.5); row('E*I', 540, 150, 1.7); row('DOSEE', 708, 104, 1.7); row('ANEWLIG', 838, 72, 1.8); row('HTTHESAME', 936, 48, 2); row('APPTURNITAL', 1010, 32, 2.3);
+  line([[560, 780], [1360, 780]], RED, 6); return { fill: RED };
+}
+function calendar() {
+  fill(PAPER); for (let i = 0; i < 35; i++) { const x = CX + (i % 7 - 3) * 236, y = CY + (Math.floor(i / 7) - 2) * 196, today = i === 17; box(x - 110, y - 90, 220, 180, 26, today ? RED : i < 17 ? '#e8ebe8' : '#fff', today ? null : '#dfe2df');
+    if (!today) { text(i + 1 > 31 ? i - 30 : i + 1, x - 86, y - 42, 36, i < 17 || i > 30 ? '#a9adab' : '#111', { weight: 600 }); if (i < 17) line([[x + 34, y + 30], [x + 52, y + 48], [x + 84, y + 10]], '#b9bdbb', 8); } }
+  return WHITE;
+}
+function chart(n) {
+  fill('#141112'); for (let i = 0; i < 6; i++) { line([[150, 150 + i * 156], [1770, 150 + i * 156]], '#ffffff14', 2); } ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].forEach((d, i) => text(d, CX + (i - 3) * 250, 1000, 30, '#8d898a', { align: 'center' }));
+  const at = (x) => CY - 300 * Math.tanh((x - CX) / 420) - 60 * Math.sin((x - CX) / 95) * Math.exp(-(((x - CX) / 900) ** 2)), end = clamp(CX + 60 + n * 130, 0, 1770), pts = []; for (let x = 150; x <= end; x += 6) pts.push([x, at(x)]);
+  const s = g.createLinearGradient(0, 200, 0, 930); s.addColorStop(0, '#ea4a4a77'); s.addColorStop(1, '#ea4a4a00'); g.beginPath(); g.moveTo(150, 930); pts.forEach((q) => g.lineTo(...q)); g.lineTo(pts.at(-1)[0], 930); g.fillStyle = s; g.fill(); g.lineJoin = 'round'; line(pts, HI, 10);
+  line([[CX, CY + 100], [CX, 930]], '#ffffff55', 3, [6, 12]); circle(CX, CY, 92, '#141112', HI, 6); return { ...WHITE, size: 124 };
+}
+const cursor = (x, y, name, colour) => { g.save(); g.translate(x, y); g.scale(2.6, 2.6); g.fillStyle = colour; g.strokeStyle = '#fff'; g.lineWidth = 1.5; const p = new Path2D('M0 0L6 20L10 12L18 9Z'); g.fill(p); g.stroke(p); g.restore(); const w = width(name, 34, SANS, 600) + 44; box(x + 40, y + 48, w, 58, 14, colour); text(name, x + 62, y + 89, 34, '#fff', { weight: 600 }); };
+function select(n) {
+  fill('#f1efec'); g.fillStyle = '#d3cfca'; for (let y = 30; y < H; y += 48) for (let x = 24; x < W; x += 48) g.fillRect(x, y, 5, 5);
+  line([[CX - 110, CY - 110], [CX + 110, CY - 110], [CX + 110, CY + 110], [CX - 110, CY + 110], [CX - 110, CY - 113]], RED, 5); for (const x of [-110, 0, 110]) for (const y of [-110, 0, 110]) if (x || y) { g.fillStyle = '#fff'; g.fillRect(CX + x - 11, CY + y - 11, 22, 22); g.strokeStyle = RED; g.lineWidth = 4; g.strokeRect(CX + x - 11, CY + y - 11, 22, 22); }
+  box(CX - 74, CY + 142, 148, 52, 10, RED); text('8 × 45°', CX, CY + 179, 32, '#fff', { weight: 600, align: 'center' });
+  cursor(CX + 122 + (5 - n) * 16, CY + 126 + (5 - n) * 10, 'You', RED); cursor(520 + n * 18, 270 + n * 9, 'Your team', '#111'); cursor(1390 - n * 14, 250 + n * 12, 'Kaleido', '#7a4b12'); return DARK;
+}
+function clock(n) {
+  fill(RED); for (let i = 0; i < 60; i++) { const a = i * 6 - 90, big = i % 5 === 0, [x, y] = polar(470, a), [u, v] = polar(big ? 410 : 442, a); line([[CX + x, CY + y], [CX + u, CY + v]], big ? '#fff' : '#ffffff80', big ? 12 : 5); }
+  [['12', 0], ['3', 90], ['6', 180], ['9', 270]].forEach(([s, a]) => { const [x, y] = polar(340, a - 90); text(s, CX + x, CY + y + 30, 90, '#fff', { font: SERIF, align: 'center' }); });
+  const hand = (a, r0, r1, lw, c) => { const p = polar(r0, a - 90), q = polar(r1, a - 90); g.lineCap = 'round'; line([[CX + p[0], CY + p[1]], [CX + q[0], CY + q[1]]], c, lw); g.lineCap = 'butt'; }; hand(305, 100, 220, 18, '#fff'); hand(48, 100, 320, 12, '#fff'); hand(130 + n * 6, 100, 400, 6, LO); return WHITE;
+}
+function chat() {
+  fill('#121011'); const say = (s, x, y, mine) => { const w = width(s, 50, SANS, 500) + 88; box(mine ? x - w : x, y, w, 116, 58, mine ? RED : '#2a2627'); text(s, (mine ? x - w : x) + 44, y + 75, 50, '#fff'); };
+  say('What are we missing?', 1700, 96, true); say('We looked at this twice.', 1700, 232, true); say('Turn it a little.', 1066, 482); say('There it is.', 1066, 618); say('Oh!', 1700, 800, true); return WHITE;
+}
+function stamp() {
+  fill('#2a070b'); const w = 640, h = 800, x = CX - w / 2, y = CY - h / 2; g.fillStyle = '#f7f1ea'; g.fillRect(x, y, w, h); for (let i = 0; i <= 16; i++) { circle(x + i * 40, y, 13, '#2a070b'); circle(x + i * 40, y + h, 13, '#2a070b'); } for (let i = 0; i <= 20; i++) { circle(x, y + i * 40, 13, '#2a070b'); circle(x + w, y + i * 40, 13, '#2a070b'); }
+  g.drawImage(redMeadow, 520, 150, 660, 820, x + 44, y + 44, w - 88, h - 88); circle(CX, CY, 118, RED); text('80', x + 84, y + 150, 104, '#fff', { font: SERIF, weight: 600 }); text('Kaleido', CX, y + h - 84, 96, '#fff', { font: SERIF, weight: 600, align: 'center' });
+  for (let i = 0; i < 6; i++) { g.beginPath(); for (let k = 0; k <= 60; k++) g.lineTo(1190 + k * 11, 250 + i * 34 + 12 * Math.sin(k / 4)); g.strokeStyle = '#f7f1ea66'; g.lineWidth = 6; g.stroke(); } circle(1180, 330, 130, null, '#f7f1ea66', 6); circle(1180, 330, 96, null, '#f7f1ea66', 4); return WHITE;
+}
+function apps() {
+  g.drawImage(redMeadow, 0, 0); g.fillStyle = '#12030599'; g.fillRect(0, 0, W, H);
+  for (let r = -2; r <= 2; r++) for (let c = -3; c <= 3; c++) { const x = CX + c * 262, y = CY + r * 230, k = (r + 2) * 7 + c + 3; if (r || c) { box(x - 82, y - 82, 164, 164, 40, ['#3c1115', '#f3ece6', '#5d1820', '#1b1213'][k % 4]); shape(GEMS[k % 9], x, y, 104, { fill: k % 4 === 1 ? RED : '#e9b7ae' }); } }
+  box(CX - 100, CY - 100, 200, 200, 48, RED, '#fff', 5); return WHITE;
+}
+function wave(n) { fill(INK); for (let i = -46; i <= 46; i++) { if (Math.abs(i) < 5) continue; const h = 40 + 400 * Math.exp(-(((Math.abs(i) - 16) / 13) ** 2)) * (0.35 + 0.65 * hash(Math.abs(i), n)); box(CX + i * 20 - 6, CY - h / 2, 12, h, 6, HI); } return WHITE; }
+function wallpaper() { fill(RED); for (let r = -3; r <= 3; r++) for (let c = -6; c <= 6; c++) if (r || c) shape(MARK, CX + c * 178 + (r % 2 ? 89 : 0), CY + r * 178, 134, { fill: '#7a0c16' }); return WHITE; }
+function progress(n) { fill('#1a1617'); circle(CX, CY, 230, null, '#3a3233', 26); g.beginPath(); g.arc(CX, CY, 230, -Math.PI / 2, -Math.PI / 2 + 2 * Math.PI * (0.72 + n * 0.12)); g.strokeStyle = HI; g.lineWidth = 26; g.lineCap = 'round'; g.stroke(); g.lineCap = 'butt'; text(`${72 + n * 12}%`, CX, 900, 72, '#fff', { weight: 600, align: 'center' }); return WHITE; }
+function burst(n, { rays }) { fill('#4a0810'); g.fillStyle = RED; for (let i = 0; i < rays; i++) { const a = (i / rays) * 360 + n * 3, p = polar(1300, a), q = polar(1300, a + 180 / rays); g.beginPath(); g.moveTo(CX, CY); g.lineTo(CX + p[0], CY + p[1]); g.lineTo(CX + q[0], CY + q[1]); g.fill(); } circle(CX, CY, 104, '#4a0810'); return WHITE; }
+function tunnel(n, { from = 0 }) { for (let i = 16; i >= 0; i--) { const r = 80 * Math.pow(1.24, i + ((n + from) * 0.35) % 2), t = (n + from) * 2 + i * 5.6; g.beginPath(); for (let k = 0; k < 8; k++) g.lineTo(CX + polar(r, k * 45 + t)[0], CY + polar(r, k * 45 + t)[1]); g.closePath(); g.fillStyle = i % 2 ? RED : '#2a060b'; g.fill(); } circle(CX, CY, 86, '#2a060b'); return WHITE; }
+const dark = () => { fill('#000'); return WHITE; };
+// the 3D footage: the glass in its real colours, then the meadow. When day reaches the middle, the mark turns dark green
+function film(n, { from, day }) {
+  const k = day && n >= day ? 1 : 0, open = day ? 1 : 1 - 0.9 * Math.pow(1 - clamp((n + 1) / 10), 3);
+  fill('#000'); g.drawImage(shots[from + n], CX - CX * open, CY - CY * open, W * open, H * open);
+  if (k) { const v = g.createRadialGradient(CX, CY, 40, CX, CY, 250); v.addColorStop(0, `rgba(226,233,222,${0.8 * k})`); v.addColorStop(0.35, `rgba(226,233,222,${0.6 * k})`); v.addColorStop(1, 'rgba(226,233,222,0)'); g.fillStyle = v; g.fillRect(0, 0, W, H); }
+  if (!day) { const v = g.createRadialGradient(CX, CY, 50 * open, CX, CY, 330 * open), a = 0.86 * (1 - 0.55 * smooth(44, 56, n)); v.addColorStop(0, `rgba(10,2,4,${a})`); v.addColorStop(0.4, `rgba(10,2,4,${a * 0.72})`); v.addColorStop(1, 'rgba(10,2,4,0)'); g.fillStyle = v; g.fillRect(0, 0, W, H); }
+  return { fill: `rgb(${255 - 235 * k},${255 - 207 * k},${255 - 226 * k})` };
+}
+// the name is typed on the beat; its last letter lands with the last chord
+function typed(n) {
+  fill(INK); const f = n + EDIT.sign, s = 'Kaleido'.slice(0, EDIT.type.filter((k) => k <= f).length), x = CX - smooth(2, 16, n) * (width('Kaleido', 104, SERIF) + 36) / 2;
+  text(s, x + 98, 571, 104, '#fff', { font: SERIF }); if (n > 1 && n < 20) { g.fillStyle = '#fff'; g.fillRect(x + 104 + width(s, 104, SERIF), 498, 3, 84); }
+  return { ...WHITE, x };
+}
+
+const SCENE = { masthead, sky, ask, tabs, name, keys, curtain, billboard, tube, word, picture, list, ring, boot, feed, phoneLight, phoneDark, look, phonePicture, about, letters, blueprint, ticket, board, sticker, eyeTest, calendar, chart, select, clock, chat, stamp, apps, wave, wallpaper, progress, burst, tunnel, dark, film, typed };
+// returns where and how the mark was drawn, for checking
+function draw(f) {
+  const [at, scene, set = {}] = EDIT.cuts.findLast(([a]) => Math.round(a) <= f); g.globalAlpha = 1;
+  const m = SCENE[scene](f - Math.round(at), set), mark = { x: CX, y: CY, size: 134, ...m }; shape(MARK, mark.x, CY, mark.size, m); return mark;
+}
+
+// ---- sound: one struck three-note chord per cut, louder as they slow down, then a soft tap when the name is complete
+async function sound() {
+  const rate = 48000, ctx = new OfflineAudioContext(2, Math.ceil(END / FPS * rate), rate), out = ctx.createDynamicsCompressor(); out.threshold.value = -4; out.ratio.value = 12; out.attack.value = 0.001; const master = ctx.createGain(); master.gain.value = 0.76; out.connect(master).connect(ctx.destination);   // room for the dense parts, or they clip
+  const R = random(5), noise = ctx.createBuffer(1, rate / 2, rate); noise.getChannelData(0).forEach((_, i, a) => { a[i] = R() * 2 - 1; });
+  const tone = (t, hz, level, shapeOf, type = 'sine') => { const o = ctx.createOscillator(), v = ctx.createGain(); o.type = type; o.frequency.value = hz; v.gain.setValueAtTime(0, t); shapeOf.forEach(([d, a]) => v.gain.linearRampToValueAtTime(level * a, t + d)); o.connect(v).connect(out); o.start(t); o.stop(t + shapeOf.at(-1)[0]); };
+  const knock = (t, hz, q, level, len) => { const s = ctx.createBufferSource(), b = ctx.createBiquadFilter(), v = ctx.createGain(); s.buffer = noise; b.type = 'bandpass'; b.frequency.value = hz; b.Q.value = q; v.gain.setValueAtTime(level, t); v.gain.exponentialRampToValueAtTime(1e-4, t + len); s.connect(b).connect(v).connect(out); s.start(t, 0, len); };
+  const ring = [[0.002, 1], [0.022, 0.92], [0.035, 0.58], [0.1, 0.42], [0.17, 0.22], [0.24, 0.07], [0.27, 0]];
+  const CHORD = { Fm: [349.23, 415.3, 523.25], Db: [349.23, 415.3, 554.37], Ab: [311.13, 415.3, 523.25], Eb: [311.13, 392, 466.16], open: [415.3, 523.25, 622.25] };
+  const hits = EDIT.cuts.filter(([, , o]) => !o?.quiet).map(([f, , o]) => ({ t: f / FPS, ...o }));
+  // each note is damped just before the next one, or the fast parts melt into a drone
+  hits.forEach(({ t, chord = 'Fm', ring: last, loud = 1 }, k) => {
+    const len = Math.min(last ?? 0.27, (hits[k + 1]?.t ?? END / FPS) - t - 0.015), v = (0.4 + 0.6 * smooth(0, 1.6, t)) * loud, fade = last ? [...ring.slice(0, 3), [len * 0.35, 0.3], [len * 0.7, 0.1]] : ring;
+    const damped = [...fade.filter(([d]) => d < len - 0.01), [len, 0]]; CHORD[chord].forEach((hz, i) => tone(t, hz, [0.38, 0.34, 0.3][i] * v, damped)); tone(t, 873, 0.006 * v, damped); tone(t, 1046.5, 0.005 * v, damped);
+    knock(t, 1800, 0.4, 0.5 * v, 0.012); knock(t, 110, 0.7, 0.5 * v, 0.05);
+    if (last > 1) {                                   // the kaleidoscope opens: a low floor under the chord
+      [[51.91, 0.2], [103.83, 0.18], [207.65, 0.12]].forEach(([hz, a]) => tone(t, hz, a, [[0.01, 1], [0.3, 0.7], [len * 0.7, 0.35], [len, 0]]));
+    }
+  });
+  // a quiet pulse from the third bar on, all of it on the grid
+  const at = (f) => f / FPS, beats = [128, 144, 160, 176, 192, 208, 224, 256, 272, 288, 304, 320, 336, 352, 368, 384, 416];
+  beats.forEach((f) => { const o = ctx.createOscillator(), v = ctx.createGain(), t = at(f); o.frequency.setValueAtTime(150, t); o.frequency.exponentialRampToValueAtTime(48, t + 0.07); v.gain.setValueAtTime(0, t); v.gain.linearRampToValueAtTime(0.42, t + 0.003); v.gain.exponentialRampToValueAtTime(0.001, t + 0.2); o.connect(v).connect(out); o.start(t); o.stop(t + 0.21); });
+  for (let f = 136; f < 400; f += 16) if (f < 224 || f > 256) knock(at(f), 7500, 0.7, 0.16, 0.035);
+  // glass beads: four to the beat in the kaleidoscope, two to the beat in the meadow
+  [0, 1, 2, 3, 2, 1, 2, 3, 4, 3, 2, 1, 2, 3, 2, 1].forEach((k, i) => tone(at(256 + i * 4), [830.6, 1046.5, 1244.5, 1661.2, 2093][k], i % 4 ? 0.05 : 0.08, [[0.002, 1], [0.05, 0.45], [0.24, 0]]));
+  [1108.7, 1396.9, 1661.2, 1396.9].forEach((hz, i) => tone(at(320 + i * 8), hz, i % 2 ? 0.045 : 0.07, [[0.002, 1], [0.06, 0.45], [0.3, 0]]));
+  EDIT.type.slice(0, -1).forEach((f) => knock(at(f), 3200, 0.8, 0.09, 0.012));
+  const t = EDIT.tap / FPS, tap = [[0.001, 1], [0.02, 0.5], [0.08, 0.16], [0.3, 0.05], [0.45, 0]]; [[182, 0.12], [727, 0.12], [1082, 0.09]].forEach(([hz, a]) => tone(t, hz, a, tap)); knock(t, 2500, 0.4, 0.35, 0.012); knock(t, 160, 0.8, 0.4, 0.04);
+  [103.83, 207.65, 415.3, 523.25, 622.25].forEach((hz) => tone(t, hz, 0.085, [[0.004, 1], [0.1, 0.7], [0.5, 0.3], [END / FPS - t - 0.03, 0]]));   // home, on A flat major
+  const b = await ctx.startRendering(), n = b.length, v = new DataView(new ArrayBuffer(44 + n * 4)), put = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  put(0, 'RIFF'); v.setUint32(4, 36 + n * 4, true); put(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 2, true); v.setUint32(24, rate, true); v.setUint32(28, rate * 4, true); v.setUint16(32, 4, true); v.setUint16(34, 16, true); put(36, 'data'); v.setUint32(40, n * 4, true);
+  for (let c = 0; c < 2; c++) { const d = b.getChannelData(c); for (let i = 0; i < n; i++) v.setInt16(44 + i * 4 + c * 2, clamp(d[i], -1, 1) * 32767, true); }
+  return new Uint8Array(v.buffer).toBase64();
+}
+draw(0); window.reel = { draw, sound, END, EDIT, image: () => g.canvas.toDataURL('image/png').slice(22) };
+</script>
